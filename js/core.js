@@ -182,11 +182,13 @@ export function homeMath(s, today) {
 }
 
 // ---------- spending this month ----------
+const NOT_SPENT = new Set(['transfer', 'income', 'benefit']); // benefit: paid by you now, paid back later
+export function benefits(tx) { const l = tx.filter(t => t.cat === 'benefit'), paid = l.reduce((a, t) => a + Math.max(0, t.amount), 0), back = l.reduce((a, t) => a + Math.max(0, -t.amount), 0); return { list: l, paid, back, waiting: Math.max(0, paid - back) }; }
 export function monthStats(s, tx, today) {
   const ym = today.slice(0, 7), by = {}; let loose = 0, unsorted = 0;
   const bills = new Set(s.bills.map(b => b.id)), cats = new Map(s.cats.map(c => [c.id, c]));
   for (const t of tx) {
-    if (!t.date.startsWith(ym) || t.cat === 'transfer' || t.cat === 'income') continue;
+    if (!t.date.startsWith(ym) || NOT_SPENT.has(t.cat)) continue;
     if (bills.has(t.cat) || cats.has(t.cat)) by[t.cat] = (by[t.cat] || 0) + t.amount;
     else { unsorted++; if (t.amount > 0) loose += t.amount; }
   }
@@ -201,7 +203,7 @@ export function monthStats(s, tx, today) {
 export function monthsBack(today, n) { // "last 3 months" on Dec 25 runs Sep 26 to Dec 25
   const d = day(today), y = d.getFullYear(), m = d.getMonth() - n, f = new Date(y, m, 1); return addDays(iso(new Date(f.getFullYear(), f.getMonth(), Math.min(d.getDate(), daysIn(f.getFullYear(), f.getMonth())))), 1);
 }
-const counted = s => { const known = new Set([...s.bills.map(b => b.id), ...s.cats.filter(c => !c.save).map(c => c.id)]), saves = new Set(s.cats.filter(c => c.save).map(c => c.id)); return t => t.cat === 'transfer' || t.cat === 'income' || saves.has(t.cat) ? null : known.has(t.cat) ? t.cat : t.amount > 0 ? '?' : null; };
+const counted = s => { const known = new Set([...s.bills.map(b => b.id), ...s.cats.filter(c => !c.save).map(c => c.id)]), saves = new Set(s.cats.filter(c => c.save).map(c => c.id)); return t => NOT_SPENT.has(t.cat) || saves.has(t.cat) ? null : known.has(t.cat) ? t.cat : t.amount > 0 ? '?' : null; };
 export function trend(s, tx, sel, today) {
   const key = counted(s), all = tx.map(t => ({ t, k: key(t) })).filter(x => x.k), first = all.reduce((a, x) => x.t.date < a ? x.t.date : a, '9999');
   if (!all.length) return { empty: true };
@@ -213,7 +215,7 @@ export function trend(s, tx, sel, today) {
   return { ...now, start, to, want, full, short: start !== want, days, months, prev, fixed: fixed / months, everyday: (now.total - fixed) / months, avg: now.total / months, first, all: all.map(x => ({ ...x.t, k: x.k })) };
 }
 export function stores(list) {
-  const m = {}; for (const t of list) { const k = merchantKey(t.desc) || t.desc.toLowerCase(), x = m[k] ||= { key: k, name: t.desc, total: 0, count: 0, id: t.id, cat: t.cat }; x.total += t.amount; if (t.amount > 0) x.count++; if (t.desc.length < x.name.length) x.name = t.desc; }
+  const m = {}; for (const t of list) { const k = merchantKey(t.desc) || t.desc.toLowerCase(), x = m[k] ||= { key: k, name: storeName(t.desc), total: 0, count: 0, id: t.id, cat: t.cat }; x.total += t.amount; if (t.amount > 0) x.count++; if (storeName(t.desc).length < x.name.length) x.name = storeName(t.desc); }
   return Object.values(m).sort((a, b) => b.total - a.total);
 }
 export function byMonth(list, first, today, max = 12) {
@@ -223,7 +225,11 @@ export function byMonth(list, first, today, max = 12) {
 
 // ---------- sorting purchases ----------
 export const ACCOUNTS = [{ id: 'rogers', name: 'Rogers Mastercard', card: true }, { id: 'tdcredit', name: 'TD credit card', card: true }, { id: 'tddebit', name: 'TD debit' }, { id: 'ws', name: 'Wealthsimple' }, { id: 'cash', name: 'Cash' }];
-export const merchantKey = d => d.toLowerCase().replace(/['’.]/g, '').replace(/[^a-z ]+/g, ' ').replace(/\b(the|inc|ltd|store|on|ca|canada|www|com|sq|tst|pos|purchase|visa|debit|interac)\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
+const plainKey = d => d.toLowerCase().replace(/['’.]/g, '').replace(/[^a-z ]+/g, ' ').replace(/\b(the|inc|ltd|store|on|ca|canada|www|com|sq|tst|pos|purchase|visa|debit|interac)\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 2).join(' ');
+// online stores put a different order code on every purchase
+const brand = d => /amazon|amzn/i.test(d) ? (/prime/i.test(d) ? 'Amazon Prime' : 'Amazon') : /^ebay\b/i.test(d) ? 'eBay' : null;
+export const merchantKey = d => brand(d)?.toLowerCase() || plainKey(d);
+export const storeName = d => brand(d) || d;
 const SEED = [
   ['spotify', /spotify/], ['gas', /petro.?can|esso|shell|\bpioneer\b|ultramar|canadian tire gas|costco gas|\bmobil\b|circle k|\bhusky\b|service station|\bgas bar\b|automated fuel/],
   ['phone', /rogers wireless|fido|\bbell mob|telus|koodo|freedom mobile|virgin plus|public mobile|chatr|telecommunication/],
@@ -238,7 +244,7 @@ const SEED = [
 ];
 export function categorize(t, s) {
   const d = (t.desc + ' ' + (t.hint || '')).toLowerCase(), card = ACCOUNTS.find(a => a.id === t.account)?.card;
-  const rule = s.rules?.[merchantKey(t.desc)]; if (rule) return rule;
+  const rule = s.rules?.[merchantKey(t.desc)] || s.rules?.[plainKey(t.desc)]; if (rule) return rule;
   // Paying a card bill or moving your own money is not spending, so it never counts twice.
   if (card && t.amount < 0 && /payment|pymt|paiement|thank you/.test(d)) return 'transfer';
   if (!card && (/rogers ?(?:bank|mastercard|mc)|td (?:visa|credit)|visa payment|mastercard|credit card|\btfr\b|\btransfer (?:to|from)|wealthsimple|\bbuy\b|\bsell\b|\btd bank\b/.test(d) || /^(BUY|SELL|TRFOUT|TRFIN|TRFINTF|CONT)$/i.test(t.code || ''))) return 'transfer';

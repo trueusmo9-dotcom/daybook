@@ -59,4 +59,9 @@ assert.equal(st.spent, 90); assert.equal(st.over, 20); assert.equal(st.remaining
   const before = c.homeMath(s3, '2026-12-25').monthly; set('a-inv', 10000, true); assert.equal(c.homeSaved(s3), 10000); assert.ok(c.homeMath(s3, '2026-12-25').monthly < before); assert.equal(c.investing(s3, '2026-12-25').start, 0, 'home money is not projected twice');
   s3.invest = 100; assert.ok(Math.abs(c.plan(s3).home - (p.spare - 100)) < 1e-9);
   let b = 1000; for (let i = 0; i < 120; i++) b = b * (1 + .05 / 12) + 200; assert.ok(Math.abs(c.future(1000, 200, 5, 10) - b) < .01); }
+// benefits are never spending; order codes don't split a store
+{ const s4 = c.defaults(), tx = [{ id: 1, date: '2026-12-02', desc: 'Clinic', amount: 200, cat: 'benefit' }, { id: 2, date: '2026-12-09', desc: 'Insurer', amount: -160, cat: 'benefit' }, { id: 3, date: '2026-12-03', desc: 'AMZN Mktp CA*8E4CQ6883', amount: 10, cat: 'shopping' }, { id: 4, date: '2026-12-04', desc: 'Amazon.ca*B364M11S3', amount: 20, cat: 'shopping' }, { id: 5, date: '2026-12-05', desc: 'Amazon.ca Prime Member', amount: 5, cat: 'shopping' }];
+  assert.equal(c.monthStats(s4, tx, '2026-12-25').spent, 35); assert.equal(c.monthStats(s4, tx, '2026-12-25').unsorted, 0); assert.equal(c.trend(s4, tx, { n: 1 }, '2026-12-25').total, 35); assert.equal(c.benefits(tx).waiting, 40);
+  assert.deepEqual(c.stores(tx.slice(2)).map(x => [x.name, x.total]), [['Amazon', 30], ['Amazon Prime', 5]]);
+  s4.rules['amzn mktp'] = 'fun'; assert.equal(c.categorize({ desc: 'AMZN Mktp CA*ZZ1', amount: 5, account: 'rogers' }, s4), 'fun', 'choices saved earlier still apply'); }
 console.log('all core checks passed');
