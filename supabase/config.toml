@@ -1,0 +1,5 @@
+# Both functions check their own secret keys, so the built-in login check is off.
+[functions.send-alerts]
+verify_jwt = false
+[functions.log-purchase]
+verify_jwt = false
