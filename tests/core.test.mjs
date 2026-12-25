@@ -69,4 +69,9 @@ assert.equal(st.spent, 90); assert.equal(st.over, 20); assert.equal(st.remaining
   const st = c.monthStats(s5, tx, '2026-12-25'), r = c.trend(s5, tx, { n: 1 }, '2026-12-25'); assert.equal(st.by.fun, 40); assert.equal(st.by.health, 50); assert.equal(st.spent, 40 + 50 + 578 + 90, 'one-time money is still gone this month');
   assert.equal(r.total, 180); assert.equal(r.once, 578); assert.equal(r.by.shopping.total, 90); assert.equal(r.by.shopping.once, 578); assert.equal(c.benefits(tx).waiting, 160 + 150 + 200 - 100); assert.equal(c.backOf(B({ back: 999 })), 200);
   const m = c.byMonth(r.all, r.first, '2026-12-25'); assert.equal(m[0].total, 758); assert.equal(m[0].once, 578); assert.equal(c.monthStats(s5, [B({ backPct: 50, shareCat: 'gone' })], '2026-12-25').by.health, 100, 'a deleted category falls back'); }
+// typed times and multi-day events
+for (const [a, b, after] of [['6:30pm', '18:30'], ['630', '18:30'], ['6', '18:00'], ['9', '09:00'], ['9 a.m.', '09:00'], ['18:30', '18:30'], ['12', '12:00'], ['12am', '00:00'], ['noon', '12:00'], ['06:15', '06:15'], ['1', '13:00', '11:00'], ['11', '11:00', '09:00'], ['8', '20:00', '18:00'], ['5', '05:00', '04:00'], ['', null], ['25', undefined], ['13pm', undefined], ['soon', undefined], ['6:75', undefined]]) assert.equal(c.parseTime(a, after), b, a);
+for (let h = 0; h < 24; h++) for (const m of ['00', '15', '59']) { const v = `${c.p2(h)}:${m}`; assert.equal(c.parseTime(c.clock(v)), v); }
+assert.deepEqual(c.spansIn({ date: '2026-12-26', endDate: '2026-12-29' }, '2026-12-28', '2027-01-03'), [{ start: '2026-12-26', end: '2026-12-29' }]);
+assert.deepEqual(c.spansIn({ date: '2026-12-04', endDate: '2026-12-06', repeat: { f: 'week', n: 2, days: [5] } }, '2026-12-20', '2027-01-02').map(x => x.start), ['2026-12-18', '2027-01-01']);
 console.log('all core checks passed');

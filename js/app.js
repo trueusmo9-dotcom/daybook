@@ -66,29 +66,47 @@ function snooze(it, mins, abs) {
 const snoozeBtns = id => { const am = C.at(C.addDays(today(), 1), '09:00'); return `<div class="tools">${[[10, '10 min'], [60, '1 hour'], [180, '3 hours']].map(([m, n]) => `<button class="btn alt" data-a="snooze" data-id="${esc(id)}" data-v="${m}">${n}</button>`).join('')}<button class="btn alt" data-a="snooze" data-id="${esc(id)}" data-v="${Math.round((am - Date.now()) / 6e4)}">Tomorrow 9am</button></div>`; };
 
 // ---------- calendar ----------
+const COLORS = ['blue', 'purple', 'pink', 'red', 'orange', 'green', 'teal', 'grey'], typeOf = it => S.settings.types.find(t => t.id === it?.type) || S.settings.types[0];
+const tint = e => e.k === 'event' ? `style="--c:var(--c-${typeOf(e.it).color})"` : '';
 function onDays(from, to) {
   const m = {}, add = (d, o) => (m[d] ||= []).push(o);
-  for (const it of Object.values(S.items)) { if (it.done) { if (it.date >= from && it.date <= to) add(it.date, { it, k: it.kind, title: it.title, time: it.time, end: it.end }); continue; } for (const d of C.occurrences(it, from, to)) add(d, { it, k: it.kind, title: it.title, time: it.time, end: it.end }); }
+  for (const it of Object.values(S.items)) {
+    const all = it.done ? (it.date ? [{ start: it.date, end: it.date }] : []) : C.spansIn(it, from, to);
+    for (const x of all) { const e = { it, k: it.kind, title: it.title, time: it.time, end: it.end, occ: x.start, last: x.end, span: x.end > x.start }; for (let d = x.start < from ? from : x.start; d <= x.end && d <= to; d = C.addDays(d, 1)) if (d >= from) add(d, e); }
+  }
   for (const b of S.settings.bills) if (b.cal && b.day && b.freq === 'monthly') for (let d = from; d <= to; d = C.addDays(d, 1)) { const x = C.day(d); if (x.getDate() === Math.min(b.day, C.daysIn(x.getFullYear(), x.getMonth()))) add(d, { k: 'bill', bill: b, title: `${b.name} ${cad(b.amount)}` }); }
-  for (const d in m) m[d].sort((a, b) => (a.time || '').localeCompare(b.time || '')); return m;
+  for (const d in m) m[d].sort((a, b) => !!b.span - !!a.span || (a.span ? a.occ.localeCompare(b.occ) || b.last.localeCompare(a.last) : 0) || (a.time || '').localeCompare(b.time || '')); return m;
 }
-const openAt = (e, d) => e.bill ? `data-a="editbill" data-id="${esc(e.bill.id)}"` : `data-a="edit" data-id="${esc(e.it.id)}" data-d="${d}"`;
-const evChip = (e, d) => `<span ${openAt(e, d)} class="ev ${e.k}${e.it?.done ? ' done' : ''}">${esc(e.title)}</span>`;
+// keeps a multi-day event on the same line across a row of days
+function rowsFor(days, m) {
+  const lane = new Map(), out = {};
+  for (const d of days) {
+    const l = m[d] || [], row = [], busy = new Set(l.filter(e => lane.has(e)).map(e => lane.get(e)));
+    for (const e of l) if (e.span) { if (!lane.has(e)) { let i = 0; while (busy.has(i)) i++; lane.set(e, i); busy.add(i); } row[lane.get(e)] = e; }
+    for (const e of l) if (!e.span) { let i = 0; while (row[i]) i++; row[i] = e; }
+    out[d] = Array.from(row, x => x || null);
+  }
+  return out;
+}
+const openAt = (e, d) => e.bill ? `data-a="editbill" data-id="${esc(e.bill.id)}"` : `data-a="edit" data-id="${esc(e.it.id)}" data-d="${e.occ || d}"`;
+const evChip = (e, d, first) => !e ? '<span class="ev gap"></span>' : `<span ${openAt(e, d)} ${tint(e)} title="${esc(e.title)}" class="ev ${e.k}${e.it?.done ? ' done' : ''}${e.span ? ` span${d === e.occ ? ' a' : ''}${d === e.last ? ' z' : ''}` : ''}">${!e.span || d === e.occ || first ? esc(e.title) : '&nbsp;'}</span>`;
+const shortDay = d => `${C.MONTHS[C.day(d).getMonth()].slice(0, 3)} ${C.day(d).getDate()}`;
+const evWhen = (e, d) => e.k === 'bill' ? 'Bill due' : e.span ? `${shortDay(e.occ)}${e.time ? ', ' + C.clock(e.time) : ''} to ${shortDay(e.last)}${e.end ? ', ' + C.clock(e.end) : ''} (day ${C.diff(e.occ, d) + 1} of ${C.diff(e.occ, e.last) + 1})` : e.time ? C.clock(e.time) + (e.end ? ' to ' + C.clock(e.end) : '') : 'All day';
 function calendar() {
   const s = C.day(V.sel), t = today(), week = V.cal === 'week', n = innerWidth < 700 ? 3 : 7, w0 = n === 7 ? C.weekStart(V.sel) : V.sel;
   $('#head').innerHTML = `<div class="top"><h1>${C.MONTHS[s.getMonth()]} ${s.getFullYear()}</h1>${gear}</div><div class="nav"><button class="step" data-a="cal" data-v="-1" aria-label="Back">‹</button><button class="step" data-a="cal" data-v="1" aria-label="Forward">›</button>${V.sel === t ? '' : '<button class="txt" data-a="cal" data-v="0">Today</button>'}<div class="seg"><button data-a="calmode" data-v="month" aria-pressed="${!week}">Month</button><button data-a="calmode" data-v="week" aria-pressed="${week}">${n === 3 ? '3 days' : 'Week'}</button></div><span class="grow"></span><button class="btn dark" data-a="newevent" aria-label="Add event">Add</button></div>`;
   if (week) return weekView(w0, n, t);
-  const first = C.weekStart(`${V.sel.slice(0, 7)}-01`), last = C.addDays(C.weekStart(`${V.sel.slice(0, 7)}-${C.daysIn(s.getFullYear(), s.getMonth())}`), 6), m = onDays(first, last), cells = [];
-  for (let d = first; d <= last; d = C.addDays(d, 1)) { const l = m[d] || []; cells.push(`<button class="cell${d.slice(0, 7) !== V.sel.slice(0, 7) ? ' out' : ''}${d === t ? ' today' : ''}" data-a="day" data-v="${d}" aria-pressed="${d === V.sel}" aria-label="${C.MONTHS[C.day(d).getMonth()]} ${C.day(d).getDate()}, ${l.length} items"><span class="d">${C.day(d).getDate()}</span>${l.slice(0, 3).map(e => evChip(e, d)).join('')}${l.length > 3 ? `<span class="more">${l.length - 3} more</span>` : ''}<span class="dots">${l.slice(0, 4).map(e => `<i class="dot ${e.k}"></i>`).join('')}</span></button>`); }
-  const l = m[V.sel] || [], C2 = { event: 'var(--blue)', reminder: 'var(--ink)', bill: 'var(--line)' };
-  setView(`<div class="calwrap"><div class="month">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<div class="dn">${x}</div>`).join('')}${cells.join('')}</div><div class="agenda group"><h2>${C.niceDate(V.sel, t)}</h2>${l.map(e => `<button class="item" style="width:100%" ${openAt(e, V.sel)}><span class="bar" style="background:${C2[e.k]}"></span><span class="grow"><span class="t">${esc(e.title)}</span><br><span class="small soft">${e.k === 'bill' ? 'Bill due' : e.time ? C.clock(e.time) + (e.end ? ' to ' + C.clock(e.end) : '') : 'All day'}${e.it?.done ? ', done' : e.k === 'reminder' ? ', reminder' : ''}</span></span></button>`).join('') || '<p class="soft" style="padding:8px 0">Nothing planned.</p>'}<button class="link" data-a="newevent">Add to this day</button></div></div>`);
+  const first = C.weekStart(`${V.sel.slice(0, 7)}-01`), last = C.addDays(C.weekStart(`${V.sel.slice(0, 7)}-${C.daysIn(s.getFullYear(), s.getMonth())}`), 6), m = onDays(first, last), cells = []; let rows = {};
+  for (let d = first; d <= last; d = C.addDays(d, 1)) { const l = m[d] || [], mon = C.day(d).getDay() === 1; if (mon) rows = rowsFor(Array.from({ length: 7 }, (_, i) => C.addDays(d, i)), m); const row = rows[d] || [], shown = row.slice(0, 3), hidden = l.length - shown.filter(Boolean).length; cells.push(`<button class="cell${d.slice(0, 7) !== V.sel.slice(0, 7) ? ' out' : ''}${d === t ? ' today' : ''}" data-a="day" data-v="${d}" aria-pressed="${d === V.sel}" aria-label="${C.MONTHS[C.day(d).getMonth()]} ${C.day(d).getDate()}, ${l.length} items"><span class="d">${C.day(d).getDate()}</span>${shown.map(e => evChip(e, d, mon)).join('')}${hidden > 0 ? `<span class="more">${hidden} more</span>` : ''}<span class="lines">${row.slice(0, 2).map(e => e?.span ? `<i ${tint(e)} class="${d === e.occ ? 'a' : ''}${d === e.last ? ' z' : ''}"></i>` : row.slice(0, 2).some(x => x?.span) && !e ? '<i class="gap"></i>' : '').join('')}</span><span class="dots">${l.filter(e => !e.span).slice(0, 4).map(e => `<i ${tint(e)} class="dot ${e.k}"></i>`).join('')}</span></button>`); }
+  const l = m[V.sel] || [], C2 = e => e.k === 'event' ? `var(--c-${typeOf(e.it).color})` : e.k === 'bill' ? 'var(--line)' : 'var(--ink)';
+  setView(`<div class="calwrap"><div class="month">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<div class="dn">${x}</div>`).join('')}${cells.join('')}</div><div class="agenda group"><h2>${C.niceDate(V.sel, t)}</h2>${l.map(e => `<button class="item" style="width:100%" ${openAt(e, V.sel)}><span class="bar" style="background:${C2(e)}"></span><span class="grow"><span class="t">${esc(e.title)}</span><br><span class="small soft">${evWhen(e, V.sel)}${e.it?.done ? ', done' : e.k === 'reminder' ? ', reminder' : e.k === 'event' ? ', ' + esc(typeOf(e.it).name) : ''}</span></span></button>`).join('') || '<p class="soft" style="padding:8px 0">Nothing planned.</p>'}<button class="link" data-a="newevent">Add to this day</button><div class="legend">${S.settings.types.map(x => `<span><i style="background:var(--c-${x.color})"></i>${esc(x.name)}</span>`).join('')}</div><button class="link" data-a="types">Edit types and colours</button></div></div>`);
 }
 function weekView(from, n, t) {
-  const to = C.addDays(from, n - 1), m = onDays(from, to), ds = Array.from({ length: n }, (_, i) => C.addDays(from, i)), mins = x => { const [h, k] = x.split(':'); return +h * 60 + +k; };
-  const col = d => { const l = (m[d] || []).filter(e => e.time).map(e => ({ ...e, a: mins(e.time), b: Math.max(mins(e.time) + 30, e.end ? mins(e.end) : 0) })), lanes = []; let group = [], gEnd = -1; const flushG = () => { group.forEach(e => e.n = Math.max(...group.map(x => x.lane)) + 1); group = []; lanes.length = 0; };
+  const to = C.addDays(from, n - 1), m = onDays(from, to), ds = Array.from({ length: n }, (_, i) => C.addDays(from, i)), top = Object.fromEntries(Object.entries(m).map(([d, l]) => [d, l.filter(e => e.span || !e.time)])), hrow = rowsFor(ds, top), mins = x => { const [h, k] = x.split(':'); return +h * 60 + +k; };
+  const col = d => { const l = (m[d] || []).filter(e => e.time && !e.span).map(e => ({ ...e, a: mins(e.time), b: Math.max(mins(e.time) + 30, e.end ? mins(e.end) : 0) })), lanes = []; let group = [], gEnd = -1; const flushG = () => { group.forEach(e => e.n = Math.max(...group.map(x => x.lane)) + 1); group = []; lanes.length = 0; };
     for (const e of l) { if (e.a >= gEnd) flushG(); let i = lanes.findIndex(x => x <= e.a); if (i < 0) i = lanes.length; lanes[i] = e.b; e.lane = i; group.push(e); gEnd = Math.max(gEnd, e.b); } flushG();
-    return `<div class="col" data-a="slot" data-v="${d}">${d === t ? `<i class="nowl" style="top:${mins(nowT()) * .8}px"></i>` : ''}${l.map(e => `<button class="blk ${e.k}" data-a="edit" data-id="${esc(e.it.id)}" data-d="${d}" style="top:${e.a * .8}px;height:${(e.b - e.a) * .8}px;left:${e.lane / e.n * 100}%;width:${100 / e.n}%">${esc(e.title)}</button>`).join('')}</div>`; };
-  setView(`<div class="week" style="--n:${n}"><div class="hd"></div>${ds.map(d => `<div class="hd${d === t ? ' today' : ''}"><span>${C.DAYS[C.day(d).getDay()].slice(0, 3)} ${C.day(d).getDate()}</span>${(m[d] || []).filter(e => !e.time).map(e => `<button class="ev ${e.k}" ${openAt(e, d)}>${esc(e.title)}</button>`).join('')}</div>`).join('')}<div class="hours">${Array.from({ length: 23 }, (_, i) => `<span style="top:${(i + 1) * 48}px">${C.clock(C.p2(i + 1) + ':00')}</span>`).join('')}</div>${ds.map(col).join('')}</div>`);
+    return `<div class="col" data-a="slot" data-v="${d}">${d === t ? `<i class="nowl" style="top:${mins(nowT()) * .8}px"></i>` : ''}${l.map(e => `<button class="blk ${e.k}" data-a="edit" data-id="${esc(e.it.id)}" data-d="${d}" style="${e.k === 'event' ? `--c:var(--c-${typeOf(e.it).color});` : ''}top:${e.a * .8}px;height:${(e.b - e.a) * .8}px;left:${e.lane / e.n * 100}%;width:${100 / e.n}%">${esc(e.title)}</button>`).join('')}</div>`; };
+  setView(`<div class="week" style="--n:${n}"><div class="hd"></div>${ds.map(d => `<div class="hd${d === t ? ' today' : ''}"><span>${C.DAYS[C.day(d).getDay()].slice(0, 3)} ${C.day(d).getDate()}</span>${(hrow[d] || []).map(e => evChip(e, d, d === from)).join('')}</div>`).join('')}<div class="hours">${Array.from({ length: 23 }, (_, i) => `<span style="top:${(i + 1) * 48}px">${C.clock(C.p2(i + 1) + ':00')}</span>`).join('')}</div>${ds.map(col).join('')}</div>`);
   $('.week').scrollTop = V.weekTop ?? 7 * 48; $('.week').onscroll = e => { V.weekTop = e.target.scrollTop; };
 }
 
@@ -99,11 +117,32 @@ const close = () => { if (sheet.open) sheet.close(); };
 const REP = [['', 'Never'], ['day1', 'Every day'], ['wkd', 'Every weekday'], ['week1', 'Every week'], ['week2', 'Every 2 weeks'], ['month1', 'Every month'], ['year1', 'Every year']];
 const repKey = r => !r ? '' : r.f === 'week' && r.days?.length === 5 && !r.days.includes(0) && !r.days.includes(6) ? 'wkd' : (r.days?.length > 1 || !REP.some(x => x[0] === r.f + (r.n || 1))) ? 'keep' : r.f + (r.n || 1);
 const LEAD = [[0, 'At the time'], [10, '10 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [1440, '1 day before']];
+const timeField = (id, name, label, val, hint) => `<div class="tp"><label for="${id}">${label}</label><span><input name="${name}" id="${id}" value="${C.clock(val)}" placeholder="${hint}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${id}-l"><button type="button" tabindex="-1" data-a="times" data-id="${id}" aria-label="Choose ${label.toLowerCase()}"></button></span><div class="tpl" id="${id}-l" role="listbox" hidden></div></div>`;
+const sameDay = () => !$('#e-enddate') || $('#e-enddate').value === $('#e-date').value;
+const endAfter = () => $('#e-end') && sameDay() ? C.parseTime($('#e-time').value) || '' : '';
+function showTimes(inp) {
+  document.querySelectorAll('.tpl').forEach(x => { x.hidden = true; }); const box = $(`#${inp.id}-l`), after = inp.id === 'e-end' ? endAfter() : '', now = C.parseTime(inp.value, after) || (after || (inp.id === 'e-end' ? '12:00' : '09:00')), mn = x => +x.slice(0, 2) * 60 + +x.slice(3), list = [];
+  if (after) for (let k = mn(after) + 30; k < 1440; k += 30) list.push(k); else for (let k = 0; k < 1440; k += 30) list.push(k);
+  const near = list.reduce((a, k) => Math.abs(k - mn(now)) < Math.abs(a - mn(now)) ? k : a, list[0] ?? 0), len = k => { const x = k - mn(after); return x < 60 ? `${x} min` : `${x / 60} hour${x === 60 ? '' : 's'}`; };
+  if (!list.length) return; box.innerHTML = list.map(k => { const v = `${C.p2(Math.floor(k / 60))}:${C.p2(k % 60)}`; return `<button type="button" role="option" tabindex="-1" data-a="settime" data-id="${inp.id}" data-v="${v}" aria-selected="${k === near}">${C.clock(v)}${after ? `<span>${len(k)}</span>` : ''}</button>`; }).join('');
+  box.hidden = false; inp.setAttribute('aria-expanded', 'true'); const on = box.querySelector('[aria-selected=true]'); box.scrollTop = on.offsetTop - 70; const r = box.getBoundingClientRect(), s = sheet.getBoundingClientRect(); if (r.bottom > s.bottom) sheet.scrollTop += r.bottom - s.bottom + 12;
+}
+const hideTimes = inp => { const b = $(`#${inp.id}-l`); if (b) { b.hidden = true; inp.setAttribute('aria-expanded', 'false'); } };
+function setTime(inp, v) { // tidy what was typed, and keep the end after the start
+  if (v === undefined) { inp.setCustomValidity('Type a time like 6:30pm'); inp.classList.add('bad'); return; } inp.classList.remove('bad'); inp.setCustomValidity(''); inp.value = C.clock(v);
+  const end = $('#e-end'); if (inp.id !== 'e-time' || !end || !sameDay()) return; if (!v) { end.value = ''; return; }
+  const e = C.parseTime(end.value, v); if (!e || e <= v) end.value = v >= '23:00' ? '11:59pm' : C.clock(`${C.p2(+v.slice(0, 2) + 1)}${v.slice(2)}`);
+}
+function draft() { const f = $('#ef'), v = Object.fromEntries(new FormData(f)); return { ...V.edit, title: v.title, date: v.date || null, time: C.parseTime(v.time) || null, end: v.end ? C.parseTime(v.end, endAfter()) || null : null, endDate: v.endDate > v.date ? v.endDate : undefined, type: v.type, remind: !!v.remind, lead: +v.lead || 0, notes: v.notes }; }
+function typeSheet() {
+  const L = S.settings.types; open('Event types', `<p class="small soft">Name your types and pick a colour for each. Changes save as you go.</p>${L.map((t, i) => `<div class="typ"><div class="row"><input data-c="typename" data-id="${esc(t.id)}" id="ty-${esc(t.id)}" value="${esc(t.name)}" aria-label="Type name">${i ? `<button class="btn danger" data-a="deltype" data-id="${esc(t.id)}" aria-label="Delete ${esc(t.name)}">Delete</button>` : ''}</div><div class="sw" role="group" aria-label="Colour for ${esc(t.name)}">${COLORS.map(c => `<button data-a="typecolor" data-id="${esc(t.id)}" data-v="${c}" aria-label="${c}" aria-pressed="${c === t.color}" style="background:var(--c-${c})"></button>`).join('')}</div></div>`).join('')}<div class="foot"><button class="btn" data-a="typesdone">Done</button><button class="btn alt" data-a="addtype">Add a type</button></div>`);
+}
 function edit(it, onDay) {
-  const isNew = !S.items[it.id], ev = it.kind === 'event', k = repKey(it.repeat); V.edit = it; V.onDay = onDay;
+  const isNew = !S.items[it.id], ev = it.kind === 'event', k = repKey(it.repeat); V.edit = it; V.onDay = onDay; V.span = C.lengthOf(it);
   open(isNew ? 'New event' : ev ? 'Edit event' : 'Edit reminder', `<form id="ef">${!isNew && !ev && !it.done ? `<p class="small soft">Remind me again</p>${snoozeBtns(it.id)}` : ''}
 <label class="f">Title<input name="title" id="e-title" required value="${esc(it.title)}" placeholder="${ev ? 'Dentist' : ''}"></label>
-<div class="fields"><label>Date<input type="date" name="date" id="e-date" ${ev ? 'required' : ''} value="${it.date || ''}"></label><label>${ev ? 'Starts' : 'Time'}<input type="time" name="time" id="e-time" value="${it.time || ''}"></label>${ev ? `<label>Ends<input type="time" name="end" id="e-end" value="${it.end || ''}"></label>` : ''}<label>Repeats<select name="rep" id="e-rep">${opts([...REP, ...(k === 'keep' ? [['keep', C.repeatText(it.repeat)]] : [])], k)}</select></label><label id="until"${it.repeat ? '' : ' hidden'}>Repeat until<input type="date" name="until" id="e-until" value="${it.repeat?.until || ''}"></label></div>${ev ? '<p class="small soft" style="margin:-4px 0 12px">Leave the start blank for an all-day event.</p>' : ''}
+${ev ? `<div class="f"><span class="row" style="justify-content:space-between">Type<button type="button" class="link small" style="min-height:28px" data-a="types">Edit types</button></span><div class="tys">${S.settings.types.map(x => `<label><input type="radio" name="type" value="${esc(x.id)}" ${typeOf(it).id === x.id ? 'checked' : ''}><span><i style="background:var(--c-${x.color})"></i>${esc(x.name)}</span></label>`).join('')}</div></div>` : ''}
+<div class="fields"><label>${ev ? 'Starts' : 'Date'}<input type="date" name="date" id="e-date" ${ev ? 'required' : ''} value="${it.date || ''}"></label>${timeField('e-time', 'time', ev ? 'Start time' : 'Time', it.time, ev ? 'All day' : 'Any time')}${ev ? `<label>Ends<input type="date" name="endDate" id="e-enddate" required value="${it.endDate || it.date || ''}"></label>${timeField('e-end', 'end', 'End time', it.end, 'None')}` : ''}<label>Repeats<select name="rep" id="e-rep">${opts([...REP, ...(k === 'keep' ? [['keep', C.repeatText(it.repeat)]] : [])], k)}</select></label><label id="until"${it.repeat ? '' : ' hidden'}>Repeat until<input type="date" name="until" id="e-until" value="${it.repeat?.until || ''}"></label></div>${ev ? '<p class="small soft" style="margin:-4px 0 12px">Leave the start time blank for all day. For a trip, change the end date.</p>' : ''}
 <label class="toggle">Remind me about this<input type="checkbox" name="remind" id="e-remind" ${it.remind ? 'checked' : ''}></label>
 <label class="f" id="leadf"${it.remind ? '' : ' hidden'}>When<select name="lead" id="e-lead">${opts(LEAD, it.lead || 0)}</select></label>
 <label class="f">Notes<textarea name="notes" id="e-notes" rows="2">${esc(it.notes)}</textarea></label>
@@ -112,15 +151,18 @@ function edit(it, onDay) {
 }
 function saveItem(f) {
   const v = Object.fromEntries(new FormData(f)), it = V.edit, title = v.title.trim(); if (!title) return;
-  if (v.end && v.time && v.end <= v.time) { toast('The end time needs to be after the start'); return; }
+  v.time = C.parseTime(v.time); v.end = C.parseTime(v.end, v.endDate > v.date ? '' : v.time); if (v.time === undefined || v.end === undefined) { toast('Type a time like 6:30pm, or pick one from the list'); return; }
+  if (v.endDate && v.endDate < v.date) { toast('The end date needs to be on or after the start'); return; }
+  const extra = v.endDate > v.date ? C.diff(v.date, v.endDate) : 0;
+  if (v.end && v.time && !extra && v.end <= v.time) { toast('The end time needs to be after the start'); return; }
   if (v.remind && !v.date) { toast('Pick a date so it knows when to remind you'); return; }
   const dow = v.date && C.day(v.date).getDay(), dom = v.date && C.day(v.date).getDate();
   let repeat = v.rep === 'keep' ? { ...it.repeat } : v.rep === 'wkd' ? { f: 'week', n: 1, days: [1, 2, 3, 4, 5] } : v.rep ? { f: v.rep.slice(0, -1), n: +v.rep.slice(-1) } : undefined;
   if (repeat && !v.date) { toast('A repeating item needs a start date'); return; }
   if (repeat?.f === 'week' && v.rep !== 'keep' && v.rep !== 'wkd') repeat.days = [dow]; if (repeat && ['month', 'year'].includes(repeat.f)) repeat.dom = dom; if (repeat && v.until) repeat.until = v.until; else if (repeat) delete repeat.until;
   if (repeat?.days) { let d = v.date; while (!repeat.days.includes(C.day(d).getDay())) d = C.addDays(d, 1); v.date = d; }
-  D.put('items', { ...it, title, date: v.date || null, time: v.time || null, end: v.time && v.end || null, repeat, remind: !!v.remind, lead: +v.lead || 0, notes: v.notes.trim() || undefined, snooze: null });
-  close(); if (v.date && V.tab === 'calendar') V.sel = v.date; toast('Saved'); render();
+  D.put('items', { ...it, title, date: v.date || null, time: v.time || null, end: v.time && v.end || null, endDate: extra ? C.addDays(v.date, extra) : undefined, type: v.type, repeat, remind: !!v.remind, lead: +v.lead || 0, notes: v.notes.trim() || undefined, snooze: null });
+  if (it.kind === 'event') V.lastType = v.type; close(); if (v.date && V.tab === 'calendar') V.sel = v.date; toast('Saved'); render();
 }
 const removeItem = it => { D.del('items', it.id); close(); toast('Deleted', () => D.put('items', it)); render(); };
 
@@ -296,7 +338,7 @@ function applePay(key) {
 
 // ---------- actions ----------
 let tt; function toast(m, undo) { const el = $('#toast'); (sheet.open ? sheet : document.body).append(el); el.textContent = m; if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = () => { undo(); el.className = ''; render(); }; el.append(b); } else el.style.paddingRight = '16px'; if (undo) el.style.paddingRight = ''; el.className = 'show'; clearTimeout(tt); tt = setTimeout(() => { el.className = ''; }, undo ? 6000 : 3000); }
-const newEvent = (d, time) => edit({ id: D.uid(), kind: 'event', title: '', date: d, time: time || null, end: time ? C.p2(Math.min(23, +time.slice(0, 2) + 1)) + (time < '23' ? ':00' : ':59') : null, remind: false, lead: 30 });
+const newEvent = (d, time) => edit({ id: D.uid(), kind: 'event', title: '', date: d, type: V.lastType, time: time || null, end: time ? C.p2(Math.min(23, +time.slice(0, 2) + 1)) + (time < '23' ? ':00' : ':59') : null, remind: false, lead: 30 });
 const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Copied'); } catch { toast('Copy was blocked. Press and hold the text instead.'); } };
 const tryIt = f => f().catch(e => toast(e.message || 'That didn’t work'));
 const A = {
@@ -312,6 +354,10 @@ const A = {
   uselimit: (v, id) => { const s = S.settings, b = s.bills.find(x => x.id === id), c = b || s.cats.find(x => x.id === id), old = { ...c }; if (b) { b.amount = +v; b.guess = false; } else c.limit = +v; D.saveSettings(); render(); toast('Updated', () => { Object.assign(c, old); D.saveSettings(); }); },
   editacct: (v, id) => editAcct(id), delacct: () => { const s = S.settings, old = [...s.accounts]; s.accounts = old.filter(x => x.id !== V.ac.id); stamp(s); close(); toast('Deleted', () => { s.accounts = old; stamp(s); }); render(); },
   useinvest: v => { const s = S.settings, old = s.invest; s.invest = +v; D.saveSettings(); render(); toast('Added to your plan', () => { s.invest = old; D.saveSettings(); }); },
+  times: (v, id) => { const i = $('#' + id); $(`#${id}-l`).hidden ? showTimes(i) : hideTimes(i); }, settime: (v, id) => { const i = $('#' + id); setTime(i, v); hideTimes(i); },
+  types: () => { V.draft = $('#ef') ? { it: draft(), day: V.onDay } : null; typeSheet(); }, typesdone: () => { const d = V.draft; V.draft = null; if (d) edit(d.it, d.day); else close(); render(); },
+  typecolor: (v, id) => { S.settings.types.find(t => t.id === id).color = v; D.saveSettings(); typeSheet(); render(); }, addtype: () => { const L = S.settings.types, id = D.uid(); L.push({ id, name: 'New type', color: COLORS.find(c => !L.some(t => t.color === c)) || 'blue' }); D.saveSettings(); typeSheet(); $('#ty-' + CSS.escape(id)).select(); },
+  deltype: (v, id) => { const s = S.settings, old = [...s.types]; s.types = old.filter(t => t.id !== id); D.saveSettings(); typeSheet(); render(); toast('Deleted. Its events now use ' + s.types[0].name + '.', () => { s.types = old; D.saveSettings(); if ($('.typ')) typeSheet(); }); },
   setup, addextra: () => $('#extras').insertAdjacentHTML('beforeend', extraRow()), import: importSheet, doimport: doImport, editbill: (v, id) => editLine('bills', id), editcat: (v, id) => editLine('cats', id),
   delline: () => { const { kind, c } = V.line, old = [...S.settings[kind]]; S.settings[kind] = old.filter(x => x.id !== c.id); D.saveSettings(); close(); toast('Deleted', () => { S.settings[kind] = old; D.saveSettings(); }); render(); },
   bump: (v, id, el) => { const k = el.dataset.k, c = S.settings[k].find(x => x.id === id), f = k === 'bills' ? 'amount' : 'limit'; c[f] = Math.max(0, Math.round((c[f] + +v) * 100) / 100); if (k === 'bills') c.guess = false; D.saveSettings(); render(); document.querySelector(`[data-a=bump][data-id="${CSS.escape(id)}"][data-v="${v}"]`)?.focus({ preventScroll: true }); },
@@ -321,18 +367,30 @@ const A = {
 };
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (el) A[el.dataset.a]?.(el.dataset.v, el.dataset.id, el, e); else if (e.target === sheet) { const r = sheet.getBoundingClientRect(); if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) close(); } });
 document.addEventListener('submit', e => { e.preventDefault(); ({ quick: addQuick, ef: () => saveItem(e.target), tf: () => saveTx(e.target), lf: () => saveLine(e.target), sf: () => saveSetup(e.target), af: () => saveAcct(e.target) })[e.target.id]?.(); });
-document.addEventListener('input', e => { const t = e.target; if (t.closest('#tf')) txForm(); if (t.id === 'q') { V.quick = t.value; chips(); } if (t.id === 'e-remind') $('#leadf').hidden = !t.checked; if (t.id === 'e-rep') $('#until').hidden = !t.value; if (t.id === 'search' || t.id === 'tq') { if (t.id === 'tq') { V.an.q = t.value; V.an.barAll = ''; } else V.q = t.value; const p = t.selectionStart; render(); const n = $('#' + t.id); n.focus(); n.setSelectionRange(p, p); } });
+document.addEventListener('input', e => { const t = e.target; if (t.closest('#tf')) txForm(); if (t.matches('.tp input')) { t.classList.remove('bad'); t.setCustomValidity(''); showTimes(t); } if (t.id === 'q') { V.quick = t.value; chips(); } if (t.id === 'e-remind') $('#leadf').hidden = !t.checked; if (t.id === 'e-rep') $('#until').hidden = !t.value; if (t.id === 'search' || t.id === 'tq') { if (t.id === 'tq') { V.an.q = t.value; V.an.barAll = ''; } else V.q = t.value; const p = t.selectionStart; render(); const n = $('#' + t.id); n.focus(); n.setSelectionRange(p, p); } });
 document.addEventListener('change', e => {
   const t = e.target, k = t.dataset.k, c = t.dataset.c, s = S.settings;
   if (t.id === 'csv' && t.files[0]) return void readFile(t.files[0]).catch(() => { $('#impv').innerHTML = '<p class="red">That file couldn’t be read. Make sure it’s a CSV.</p>'; });
   if (c === 'sort') { const x = S.tx[t.dataset.id], n = setCat(x, t.value, true); if (t.value === 'benefit' && !n) { render(); editTx(S.tx[t.dataset.id]); return; } toast(t.value === 'benefit' ? 'Set aside as benefits. Tap one to enter partial coverage.' : `Sorted. ${n ? `${n} more like it too.` : 'Next time it sorts itself.'}`); render(); }
   if (c === 'acct') { V.acct = t.value; render(); } if (c === 'map') { imp.map[k] = +t.value; showImport(); } if (c === 'impacct') { imp.account = t.value; showImport(); } if (c === 'flip') { imp.flip = t.checked; showImport(); }
   if (c === 'amt') { const x = s[k].find(y => y.id === t.dataset.id); x[k === 'bills' ? 'amount' : 'limit'] = Math.max(0, C.money(t.value) || 0); if (k === 'bills') x.guess = false; D.saveSettings(); render(); }
+  if (c === 'typename') { const y = s.types.find(x => x.id === t.dataset.id); if (t.value.trim()) { y.name = t.value.trim(); D.saveSettings(); render(); } else t.value = y.name; }
+  if (t.id === 'e-date' && $('#e-enddate')) { const e = $('#e-enddate'), n = V.span || 0; if (t.value) e.value = C.addDays(t.value, n); }
+  if (t.id === 'e-enddate') V.span = Math.max(0, C.diff($('#e-date').value || t.value, t.value));
   if (c === 'bal') { setBal(s.accounts.find(a => a.id === t.dataset.id), t.value); stamp(s); render(); }
   if (c === 'top') { const n = Math.max(0, C.money(t.value) || 0); s[k] = k === 'investGrowth' ? Math.min(15, n) : k === 'safeMonths' ? Math.min(24, n) : n; D.saveSettings(); render(); }
   if ((c === 'anfrom' || c === 'anto') && t.value) { V.an[c.slice(2)] = t.value; render(); }
   if (c === 'inc') { s.income[k] = k === 'freq' ? t.value : Math.max(0, C.money(t.value) || 0); D.saveSettings(); render(); }
   if (c === 'goal') { if (k === 'by') { if (/^\d{4}-\d{2}$/.test(t.value) && t.value > today().slice(0, 7)) { s.goal.by = t.value; s.goal.byGuess = false; } } else { const n = Math.max(0, C.money(t.value) || 0); s.goal[k] = k === 'price' ? Math.min(3e6, Math.max(5e4, n)) : k === 'rate' ? Math.min(20, Math.max(.5, n)) : k === 'growth' ? Math.min(15, n) : n; } D.saveSettings(); render(); }
+});
+document.addEventListener('focusin', e => { if (e.target.matches?.('.tp input')) { e.target.select(); showTimes(e.target); } });
+document.addEventListener('focusout', e => { const t = e.target; if (t.matches?.('.tp input')) setTimeout(() => { if (document.activeElement !== t && t.isConnected) { hideTimes(t); setTime(t, C.parseTime(t.value, t.id === 'e-end' ? endAfter() : '')); } }, 180); });
+document.addEventListener('mousedown', e => { if (e.target.closest('.tpl')) e.preventDefault(); });
+document.addEventListener('keydown', e => {
+  const t = e.target; if (!t.matches?.('.tp input')) return; const b = $(`#${t.id}-l`), on = b.querySelector('[aria-selected=true]');
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (b.hidden) return showTimes(t); const n = e.key === 'ArrowDown' ? on.nextElementSibling : on.previousElementSibling; if (n) { on.ariaSelected = 'false'; n.ariaSelected = 'true'; n.scrollIntoView({ block: 'nearest' }); t.value = C.clock(n.dataset.v); } }
+  if (e.key === 'Enter' && !b.hidden) { e.preventDefault(); setTime(t, C.parseTime(t.value, t.id === 'e-end' ? endAfter() : '')); hideTimes(t); }
+  if (e.key === 'Escape' && !b.hidden) { e.preventDefault(); e.stopPropagation(); hideTimes(t); }
 });
 const route = () => { const h = location.hash.slice(1); if (h.startsWith('item-') && S.items[h.slice(5)]) { V.tab = 'reminders'; render(); edit(S.items[h.slice(5)]); } else if (['reminders', 'calendar', 'budget'].includes(h) && h !== V.tab) A.tab(h); };
 addEventListener('hashchange', route); let rz, rw = innerWidth; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (innerWidth !== rw && V.tab === 'calendar') { rw = innerWidth; render(); } }, 150); });

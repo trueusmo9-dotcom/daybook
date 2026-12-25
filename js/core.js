@@ -43,6 +43,9 @@ export function occurrences(it, from, to, max = 800) {
   }
   return out.slice(0, max);
 }
+// each time an item happens between two dates, including multi-day ones that started earlier
+export const lengthOf = it => it.endDate && it.date && it.endDate > it.date ? diff(it.date, it.endDate) : 0;
+export const spansIn = (it, from, to) => { const n = lengthOf(it); return occurrences(it, addDays(from, -n), to).map(d => ({ start: d, end: addDays(d, n) })); };
 export function nextAfter(it, today) { // next date for a repeating reminder once this one is done
   const from = addDays(it.date, 1) > today ? addDays(it.date, 1) : today;
   return occurrences(it, from, addDays(from, 366 * 5), 1)[0] || null;
@@ -104,6 +107,19 @@ export function parseQuick(text, now = new Date()) {
   if (repeat && ['month', 'year'].includes(repeat.f)) repeat.dom = day(date).getDate();
   const title = s.replace(/\s+/g, ' ').trim().replace(/^(?:remind me to|remind me)\s+/i, '').replace(/[\s,]+(?:on|at|by)?$/i, '').trim();
   return { title: title ? title[0].toUpperCase() + title.slice(1) : '', date, time, repeat };
+}
+
+// ---------- a typed time: "6:30pm", "630", "18:30", "6", "noon" ----------
+export function parseTime(text, after) {
+  const s = String(text || '').trim().toLowerCase().replace(/\s+/g, '').replace(/\./g, ''); if (!s) return null;
+  if (s === 'noon') return '12:00'; if (s === 'midnight') return '00:00';
+  const m = s.match(/^(\d{1,2})(?::?([0-5]\d))?(a|am|p|pm)?$/); if (!m) return undefined;
+  let h = +m[1]; const mi = m[2] || '00', ap = m[3]?.[0]; if (h > 23 || (ap && (h < 1 || h > 12))) return undefined;
+  if (ap) h = h % 12 + (ap === 'p' ? 12 : 0);
+  else if (h >= 1 && h <= 12 && !/^0/.test(s)) { // no am or pm: an end time goes after the start, otherwise assume daytime
+    if (after) { const am = `${p2(h % 12)}:${mi}`; h = am > after ? h % 12 : h % 12 + 12; } else if (h <= 6) h += 12;
+  }
+  return `${p2(h)}:${mi}`;
 }
 
 // ---------- when to notify ----------
@@ -341,6 +357,7 @@ export const defaults = () => ({
   accounts: [
     { id: 'a-ws', name: 'Wealthsimple chequing', kind: 'cash', balance: null }, { id: 'a-td', name: 'TD chequing', kind: 'cash', balance: null }, { id: 'a-inv', name: 'Wealthsimple investments', kind: 'invest', balance: null },
     { id: 'a-safe', name: 'EQ Bank emergency fund', kind: 'safe', balance: null }, { id: 'a-rog', name: 'Rogers Mastercard', kind: 'owe', balance: null }, { id: 'a-tdc', name: 'TD credit card', kind: 'owe', balance: null }],
+  types: [{ id: 'general', name: 'General', color: 'blue' }, { id: 'work', name: 'Work', color: 'grey' }, { id: 'people', name: 'Family and friends', color: 'pink' }, { id: 'trip', name: 'Trips', color: 'teal' }, { id: 'health', name: 'Health', color: 'green' }],
   invest: 0, investGrowth: 5, safeMonths: 3, worth: [],
   v: 2, rules: {}, tz: Intl.DateTimeFormat().resolvedOptions().timeZone
 });
