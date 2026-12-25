@@ -183,11 +183,18 @@ export function homeMath(s, today) {
 
 // ---------- spending this month ----------
 const NOT_SPENT = new Set(['transfer', 'income', 'benefit']); // benefit: paid by you now, paid back later
-export function benefits(tx) { const l = tx.filter(t => t.cat === 'benefit'), paid = l.reduce((a, t) => a + Math.max(0, t.amount), 0), back = l.reduce((a, t) => a + Math.max(0, -t.amount), 0); return { list: l, paid, back, waiting: Math.max(0, paid - back) }; }
+// what the plan pays back: everything, unless a percent or an amount was entered
+export const backOf = t => { const a = Math.max(0, t.amount); return Math.round(Math.min(a, t.backPct != null ? a * t.backPct / 100 : t.back ?? a) * 100) / 100; };
+// a partly covered purchase counts as spending for your share only
+export function spendingView(s, tx) {
+  const cats = s.cats.filter(c => !c.save), fall = (cats.find(c => c.id === 'health') || cats[0])?.id;
+  return tx.map(t => { if (t.cat !== 'benefit' || !(t.amount > 0)) return t; const mine = Math.round((t.amount - backOf(t)) * 100) / 100; return mine > 0 ? { ...t, cat: cats.some(c => c.id === t.shareCat) ? t.shareCat : fall, amount: mine, whole: t.amount } : t; });
+}
+export function benefits(tx) { const l = tx.filter(t => t.cat === 'benefit'), paid = l.reduce((a, t) => a + backOf(t), 0), back = l.reduce((a, t) => a + Math.max(0, -t.amount), 0); return { list: l, paid, back, waiting: Math.max(0, paid - back) }; }
 export function monthStats(s, tx, today) {
   const ym = today.slice(0, 7), by = {}; let loose = 0, unsorted = 0;
   const bills = new Set(s.bills.map(b => b.id)), cats = new Map(s.cats.map(c => [c.id, c]));
-  for (const t of tx) {
+  for (const t of spendingView(s, tx)) {
     if (!t.date.startsWith(ym) || NOT_SPENT.has(t.cat)) continue;
     if (bills.has(t.cat) || cats.has(t.cat)) by[t.cat] = (by[t.cat] || 0) + t.amount;
     else { unsorted++; if (t.amount > 0) loose += t.amount; }
@@ -205,11 +212,11 @@ export function monthsBack(today, n) { // "last 3 months" on Dec 25 runs Sep 26 
 }
 const counted = s => { const known = new Set([...s.bills.map(b => b.id), ...s.cats.filter(c => !c.save).map(c => c.id)]), saves = new Set(s.cats.filter(c => c.save).map(c => c.id)); return t => NOT_SPENT.has(t.cat) || saves.has(t.cat) ? null : known.has(t.cat) ? t.cat : t.amount > 0 ? '?' : null; };
 export function trend(s, tx, sel, today) {
-  const key = counted(s), all = tx.map(t => ({ t, k: key(t) })).filter(x => x.k), first = all.reduce((a, x) => x.t.date < a ? x.t.date : a, '9999');
+  const key = counted(s), all = spendingView(s, tx).map(t => ({ t, k: key(t) })).filter(x => x.k), first = all.reduce((a, x) => x.t.date < a ? x.t.date : a, '9999');
   if (!all.length) return { empty: true };
   const num = typeof sel.n === 'number', to = sel.n === 'dates' ? sel.to : today, want = num ? monthsBack(today, sel.n) : sel.n === 'dates' ? sel.from : first;
   const start = first > want && diff(want, first) > 5 ? first : want, full = num && start === want, days = Math.max(1, diff(start, to) + 1), months = full ? sel.n : Math.max(1, days / 30.4375);
-  const sum = (a, b) => { const by = {}; let total = 0, count = 0; for (const { t, k } of all) if (t.date >= a && t.date <= b) { const c = by[k] ||= { total: 0, count: 0, list: [] }; c.total += t.amount; total += t.amount; if (t.amount > 0) { c.count++; count++; } c.list.push(t); } return { by, total, count }; };
+  const sum = (a, b) => { const by = {}; let total = 0, count = 0, once = 0; for (const { t, k } of all) if (t.date >= a && t.date <= b) { const c = by[k] ||= { total: 0, count: 0, once: 0, list: [] }; if (t.once) { c.once += t.amount; once += t.amount; continue; } c.total += t.amount; total += t.amount; if (t.amount > 0) { c.count++; count++; } c.list.push(t); } return { by, total, count, once }; };
   const now = sum(start, to), pTo = addDays(start, -1), pFrom = full ? monthsBack(pTo, sel.n) : null, prev = full && (first <= pFrom || diff(pFrom, first) <= 5) ? sum(pFrom, pTo) : null;
   const bills = new Set(s.bills.map(b => b.id)), fixed = Object.entries(now.by).reduce((a, [k, c]) => a + (bills.has(k) ? c.total : 0), 0);
   return { ...now, start, to, want, full, short: start !== want, days, months, prev, fixed: fixed / months, everyday: (now.total - fixed) / months, avg: now.total / months, first, all: all.map(x => ({ ...x.t, k: x.k })) };
@@ -219,7 +226,7 @@ export function stores(list) {
   return Object.values(m).sort((a, b) => b.total - a.total);
 }
 export function byMonth(list, first, today, max = 12) {
-  const out = [], d = day(first.slice(0, 7) + '-01'), end = today.slice(0, 7); for (; iso(d).slice(0, 7) <= end; d.setMonth(d.getMonth() + 1)) { const ym = iso(d).slice(0, 7); out.push({ ym, total: list.reduce((a, t) => a + (t.date.startsWith(ym) ? t.amount : 0), 0), part: ym === end ? 'so far' : ym === first.slice(0, 7) && +first.slice(8) > 5 ? 'part' : '' }); }
+  const out = [], d = day(first.slice(0, 7) + '-01'), end = today.slice(0, 7); for (; iso(d).slice(0, 7) <= end; d.setMonth(d.getMonth() + 1)) { const ym = iso(d).slice(0, 7); out.push({ ym, total: list.reduce((a, t) => a + (t.date.startsWith(ym) ? t.amount : 0), 0), once: list.reduce((a, t) => a + (t.once && t.date.startsWith(ym) ? t.amount : 0), 0), part: ym === end ? 'so far' : ym === first.slice(0, 7) && +first.slice(8) > 5 ? 'part' : '' }); }
   return out.slice(-max);
 }
 

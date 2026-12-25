@@ -64,4 +64,9 @@ assert.equal(st.spent, 90); assert.equal(st.over, 20); assert.equal(st.remaining
   assert.equal(c.monthStats(s4, tx, '2026-12-25').spent, 35); assert.equal(c.monthStats(s4, tx, '2026-12-25').unsorted, 0); assert.equal(c.trend(s4, tx, { n: 1 }, '2026-12-25').total, 35); assert.equal(c.benefits(tx).waiting, 40);
   assert.deepEqual(c.stores(tx.slice(2)).map(x => [x.name, x.total]), [['Amazon', 30], ['Amazon Prime', 5]]);
   s4.rules['amzn mktp'] = 'fun'; assert.equal(c.categorize({ desc: 'AMZN Mktp CA*ZZ1', amount: 5, account: 'rogers' }, s4), 'fun', 'choices saved earlier still apply'); }
+// partial coverage and one-time purchases
+{ const s5 = c.defaults(), B = x => ({ id: Math.random(), date: '2026-12-10', desc: 'Clinic', cat: 'benefit', amount: 200, ...x }), tx = [B({ backPct: 80, shareCat: 'fun' }), B({ back: 150 }), B({}), B({ amount: -100 }), { id: 9, date: '2026-12-11', desc: 'Printer Shop', cat: 'shopping', amount: 578, once: true }, { id: 10, date: '2026-12-12', desc: 'Winners', cat: 'shopping', amount: 90 }];
+  const st = c.monthStats(s5, tx, '2026-12-25'), r = c.trend(s5, tx, { n: 1 }, '2026-12-25'); assert.equal(st.by.fun, 40); assert.equal(st.by.health, 50); assert.equal(st.spent, 40 + 50 + 578 + 90, 'one-time money is still gone this month');
+  assert.equal(r.total, 180); assert.equal(r.once, 578); assert.equal(r.by.shopping.total, 90); assert.equal(r.by.shopping.once, 578); assert.equal(c.benefits(tx).waiting, 160 + 150 + 200 - 100); assert.equal(c.backOf(B({ back: 999 })), 200);
+  const m = c.byMonth(r.all, r.first, '2026-12-25'); assert.equal(m[0].total, 758); assert.equal(m[0].once, 578); assert.equal(c.monthStats(s5, [B({ backPct: 50, shareCat: 'gone' })], '2026-12-25').by.health, 100, 'a deleted category falls back'); }
 console.log('all core checks passed');
